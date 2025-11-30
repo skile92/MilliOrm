@@ -211,7 +211,14 @@ internal sealed class Database : IDatabase
             await conn.OpenAsync();
             var id = await cmd.ExecuteScalarAsync();
 
-            return id == DBNull.Value ? null : Convert.ToInt32(id);
+            try
+            {
+                return id == DBNull.Value ? null : Convert.ToInt32(id);
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 

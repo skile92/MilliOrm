@@ -103,7 +103,12 @@ internal static class SqlExpressionConverter
     }
 
     private static string MemberToSql(MemberExpression expr)
-    {
+    {        
+        if (expr.Expression is ParameterExpression && expr.Type == typeof(bool))
+        {
+            return $"{expr.Member.Name} = 1";
+        }
+
         if (expr.Expression is ParameterExpression)
             return expr.Member.Name;
 
