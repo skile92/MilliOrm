@@ -7,6 +7,7 @@ It provides LINQ‑style filtering, attribute‑based entity mapping, dependency
 
 ## Features
 
+- **Built for Microsoft Sql Server**
 - **Fast** – optimized SQL generation with minimal overhead  
 - **Simple** – small API surface, easy to learn  
 - **Optional attribute-based mapping** – `[PrimaryKey]`, `[AutoIncrement]`, `[TableName]`  
@@ -121,6 +122,13 @@ var active = await db.GetAsync<Customer>(
     orderBy: c => c.Name
 );
 
+var first100 = await db.GetAsync<Customer>(
+    c => c.IsActive,
+    top: 100,
+    orderBy: c => c.CreatedAt,
+    ascending: true
+);
+
 var first = await db.GetFirstAsync<Customer>(c => c.Id > 0);
 ```
 
@@ -202,56 +210,52 @@ var ids = await db.ExecuteRawQueryScalarAsync<int>(
 );
 ```
 
+## List of all available methods
+
+```charp
+Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true) where T : new();
+Task<T> GetFirstAsync<T>(Expression<Func<T, bool>> where = null) where T : new();
+Task AddAsync<T>(List<T> items);
+Task<int?> AddAsync<T>(T item);
+Task<int> DeleteAsync<T>(Expression<Func<T, bool>> where = null);
+Task UpdateAsync<T>(List<T> items);
+Task UpdateAsync<T>(T item);
+Task<int> UpdateAsync<T>(Expression<Func<T, object>> column, object value, Expression<Func<T, bool>> where = null);
+Task BulkAddAsync<T>(List<T> items);
+Task BulkUpdateAsync<T>(List<T> items);
+Task<int> ExecuteRawCommandAsync(string sql);
+Task<List<T>> ExecuteRawQueryAsync<T>(string sql) where T : new();
+Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql);
+```
+
 ---
 
 ## Benchmarks
 
 > CPU: AMD Ryzen 7 5700U  
 > .NET 8.0 — BenchmarkDotNet v0.15.6
+> Note that results are based on Dapper Plus and EF Core Bulk Extensions libraries for bulk operation. Bulk operations are included by default in MilliOrm library.
 
-### Insert 1,000 rows
+| Method                            | Mean       | Error      | StdDev      | Median     |
+|---------------------------------- |-----------:|-----------:|------------:|-----------:|
+| **Insert 1000 MilliOrm**	        |   7.115 ms |  0.3963 ms |   1.0915 ms |   6.482 ms |
+| Insert 1000 Dapper Plus           |   5.984 ms |  0.5092 ms |   1.3324 ms |   5.375 ms |
+| Insert 1000 EF Core Bulk ext      |   6.862 ms |  0.1372 ms |   0.2772 ms |   6.861 ms |
+| **Insert 100 000 Milli Orm**		| 264.136 ms |  9.3938 ms |  25.0739 ms | 256.356 ms |
+| Insert 100 000 Dapper Plus   		| 211.111 ms | 12.4168 ms |  33.5696 ms | 194.697 ms |
+| Insert 100 000 EF Core Bulk ext   | 532.204 ms | 47.2096 ms | 129.2355 ms | 482.631 ms |
 
-| Library | Mean |
-|--------|-------|
-| **MilliOrm Bulk** | **7.11 ms** |
-| Dapper Bulk | 5.98 ms |
-| EF Core Bulk Extension | 6.86 ms |
-
-### Insert 100,000 rows
-
-| Library | Mean |
-|--------|-------|
-| **MilliOrm Bulk** | **264 ms** |
-| Dapper Bulk | 211 ms |
-| EF Core Bulk Extension | 532 ms |
-
----
-
-### Query Performance
-
-#### Query first row
-
-| Library | Mean |
-|--------|-------|
-| MilliOrm | 143 μs |
-| Dapper | 115 μs |
-| EF Core | 137 μs |
-
-#### Query 1,000 rows
-
-| Library | Mean |
-|--------|-------|
-| MilliOrm | 1.34 ms |
-| Dapper | 1.21 ms |
-| EF Core NoTracking | 1.23 ms |
-
-#### Query 1,000,000 rows
-
-| Library | Mean |
-|--------|-------|
-| MilliOrm | 1.08 s |
-| Dapper | 0.79 s |
-| EF Core NoTracking | 1.20 s |
+| Method                        | Mean           | Error        | StdDev       | Median         |
+|-------------------------------|---------------:|-------------:|-------------:|---------------:|
+| **Query First MilliOrm**      |       143.1 us |      3.80 us |     10.84 us |       146.2 us |
+| Query First Dapper            |   	115.5 us |  	2.17 us | 	   5.80 us |   	   110.0 us |
+| Query First EFCore            |       137.1 us |      1.69 us |      1.50 us |       136.6 us |
+| **Query 1000 MilliOrm**	    |     1,341.1 us |     26.35 us |     41.03 us |     1,338.6 us |
+| Query 1000 Dapper   		    |     1,211.3 us |     24.04 us |     37.43 us |     1,216.4 us |
+| Query 1000 EFCore   		    |     1,235.3 us |     24.43 us |     61.73 us |     1,213.1 us |
+| **Query 1 000 000 MilliOrm** 	| 1,081,293.3 us | 19,557.71 us | 18,294.30 us | 1,075,451.4 us |
+| Query 1 000 000 Dapper	    |   792,524.0 us | 15,131.16 us | 19,136.07 us |   787,444.6 us |
+| Query 1 000 000 EFCore	    | 1,205,133.4 us | 22,437.67 us | 22,036.79 us | 1,203,073.6 us |
 
 > MilliOrm performs close to Dapper and significantly faster than EF Core for large inserts and large result sets.
 
@@ -261,6 +265,7 @@ var ids = await db.ExecuteRawQueryScalarAsync<int>(
 
 Use MilliOrm if you want:
 
+- You use Microsoft SQL Server as your database
 - Lightweight library
 - Minimal abstractions  
 - High performance  
