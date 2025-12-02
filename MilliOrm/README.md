@@ -110,7 +110,6 @@ var recent = await db.GetAsync<Customer>(c => c.CreatedAt >= DateTime.UtcNow.Add
 
 ## API Usage Examples
 
--
 
 ### Querying Data
 
@@ -132,6 +131,26 @@ var first100 = await db.GetAsync<Customer>(
 var first = await db.GetFirstAsync<Customer>(c => c.Id > 0);
 ```
 
+More complex example:
+```csharp
+var currentDay = DateTime.Now;
+var employees = await _database
+    .GetAsync<Employee>(where: x => x.Name.Contains("Joe") && !x.IsDeleted &&
+                                    (x.EmploymentEnd > currentDay || x.EmploymentEnd == null),
+                        top: 10,
+                        orderBy: x => x.Id
+                        );
+```
+
+Generated SQL:
+```sql
+SELECT TOP 10 * 
+FROM [Employee] 
+WHERE ((Name LIKE '%' + 'Joe' + '%' AND NOT (IsDeleted = 1)) 
+	AND (EmploymentEnd > '2025-12-02' OR EmploymentEnd IS NULL)) 
+ORDER BY [Id] ASC
+```
+
 ---
 
 ### Insert Data
@@ -141,7 +160,7 @@ var customer = new Customer {
     Name = "John",
     CreatedAt = DateTime.UtcNow,
     IsActive = true
-    };
+};
 
 var id = await db.AddAsync(customer);
 ```
@@ -210,6 +229,35 @@ var ids = await db.ExecuteRawQueryScalarAsync<int>(
 );
 ```
 
+### Transaction support
+
+MilliOrm supports native .Net transactions.
+Example usage:
+```csharp
+try
+{
+    using (var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
+    {
+        var Id = await _database.AddAsync(employee);
+
+        var employeeSkill = new EmployeeSkill()
+        {
+            EmployeeId = Id,
+            SkillName = "C# Programming",
+            ProficiencyLevel = "Advanced"
+        };
+
+        await _database.AddAsync(employeeSkill);
+                    
+        scope.Complete();
+    }
+}
+catch(Exception e)
+{
+    //Rollback is automatic if Complete is not called
+}
+```
+
 ## List of all available methods
 
 ```charp
@@ -233,7 +281,7 @@ Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql);
 ## Benchmarks
 
 > CPU: AMD Ryzen 7 5700U  
-> .NET 8.0 — BenchmarkDotNet v0.15.6
+> .NET 8.0 — BenchmarkDotNet v0.15.6   
 > Note that results are based on Dapper Plus and EF Core Bulk Extensions libraries for bulk operation. Bulk operations are included by default in MilliOrm library.
 
 | Method                            | Mean       | Error      | StdDev      | Median     |

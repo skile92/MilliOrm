@@ -4,12 +4,13 @@
     <TargetFramework>net8.0</TargetFramework>
 	  
 	<PackageId>MilliOrm</PackageId>
-	<Version>1.0.0</Version>
+	<Version>1.0.1</Version>
 	<Authors>Miljan Skipina</Authors>
 	<Description>A ligthweight ORM optimized for MS Sql Server.</Description>
 	<Title>MilliOrm</Title>
 	<PackageIcon>Logo.png</PackageIcon>
 	<PackageReadmeFile>README.md</PackageReadmeFile>
+	<PackageReleaseNotes>Improved documentation</PackageReleaseNotes>
 	<PackageLicenseExpression>MIT</PackageLicenseExpression>
 	<PackageTags>MilliOrm;AspNet;NetCore;SqlServer;Lightweight;Performance;ORM;O/RM;EntityFramework;EF;Database;Data;</PackageTags>
 	<PackageProjectUrl>https://github.com/skile92/MilliOrm</PackageProjectUrl>
