@@ -20,13 +20,14 @@ internal sealed class Database : IDatabase
         _pluralize = pluralizeTableNames;
     }
 
-    public async Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true) where T : new()
+    public async Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, 
+        Expression<Func<T, object>> orderBy = null, bool ascending = true, int? skip = null) where T : new()
     {
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
         var query = $"SELECT * FROM [{tableName}]";
 
-        if (top != null)
+        if (top != null && skip == null)
         {
             query = $"SELECT TOP {top} * FROM [{tableName}]";
         }
@@ -41,6 +42,15 @@ internal sealed class Database : IDatabase
         {
             var columnName = SqlHelper.GetColumnName(orderBy);
             query += $" ORDER BY [{columnName}] {(ascending ? "ASC" : "DESC")}";
+        }
+
+        if (skip != null)
+        {
+            if (orderBy == null)
+                query += " ORDER BY 1";
+
+            query += $" OFFSET {skip} ROWS";
+            query += $" FETCH NEXT {(top ?? int.MaxValue)} ROWS ONLY";
         }
 
         using (var conn = new SqlConnection(_conString))

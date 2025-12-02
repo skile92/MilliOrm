@@ -128,6 +128,14 @@ var first100 = await db.GetAsync<Customer>(
     ascending: true
 );
 
+var first100WithSkip = await db.GetAsync<Customer>(
+    c => c.IsActive,
+    top: 100,
+    orderBy: c => c.CreatedAt,
+    ascending: true,
+    skip: 100
+);
+
 var first = await db.GetFirstAsync<Customer>(c => c.Id > 0);
 ```
 
@@ -261,7 +269,7 @@ catch(Exception e)
 ## List of all available methods
 
 ```charp
-Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true) where T : new();
+Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true, int? skip = null) where T : new();
 Task<T> GetFirstAsync<T>(Expression<Func<T, bool>> where = null) where T : new();
 Task AddAsync<T>(List<T> items);
 Task<int?> AddAsync<T>(T item);

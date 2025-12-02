@@ -30,7 +30,8 @@ public interface IDatabase
     /// <param name="orderBy">Optional expression specifying the column used for ordering.</param>
     /// <param name="ascending">Indicates whether the results should be sorted in ascending order.</param>
     /// <returns>A list of mapped <typeparamref name="T"/> entities.</returns>
-    public Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true) where T : new();
+    public Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, 
+        Expression<Func<T, object>> orderBy = null, bool ascending = true, int? skip = null) where T : new();
 
     /// <summary>
     /// Retrieves the first entity of type <typeparamref name="T"/> that matches the optional filter.
