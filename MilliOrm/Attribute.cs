@@ -44,6 +44,6 @@ public sealed class TableName : Attribute
 
     public TableName(string name)
     {
-        Name = name.Replace("[", "").Replace("]", "").Replace(".", "].[");
+        Name = name.Replace("\"", "").Replace("\"", "").Replace(".", "\".\"");
     }
 }

@@ -94,7 +94,7 @@ internal static class SqlExpressionConverter
             return $"'{expr.Value.ToString().Replace("'", "''")}'";
 
         if (expr.Value is bool b)
-            return b ? "1" : "0";
+            return b ? "TRUE" : "FALSE";
 
         if (expr.Value is DateTime dt)
             return $"'{dt:yyyy-MM-dd HH:mm:ss.fff}'";
@@ -106,11 +106,11 @@ internal static class SqlExpressionConverter
     {        
         if (expr.Expression is ParameterExpression && expr.Type == typeof(bool))
         {
-            return $"{expr.Member.Name} = 1";
+            return $"\"{expr.Member.Name}\" = TRUE";
         }
 
         if (expr.Expression is ParameterExpression)
-            return expr.Member.Name;
+            return $"\"{expr.Member.Name}\"";
 
         var value = Expression.Lambda(expr).Compile().DynamicInvoke();
         return ConstantToSql(Expression.Constant(value));
@@ -121,16 +121,16 @@ internal static class SqlExpressionConverter
         if (expr.Object != null && IsStringType(expr.Object.Type))
         {
             string colSql = Visit(expr.Object);
-            string pattern = Visit(expr.Arguments[0]); // usually a constant string
+            string pattern = Visit(expr.Arguments[0]);
 
             switch (expr.Method.Name)
             {
                 case "Contains":
-                    return $"{colSql} LIKE '%' + {pattern} + '%'";
+                    return $"{colSql} LIKE '%' || {pattern} || '%'";
                 case "StartsWith":
-                    return $"{colSql} LIKE {pattern} + '%'";
+                    return $"{colSql} LIKE {pattern} || '%'";
                 case "EndsWith":
-                    return $"{colSql} LIKE '%' + {pattern}";
+                    return $"{colSql} LIKE '%' || {pattern}";
                 default:
                     throw new NotSupportedException($"String method '{expr.Method.Name}' not supported for SQL translation");
             }

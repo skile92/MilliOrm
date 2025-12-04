@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.SqlClient;
+﻿using Npgsql;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -25,13 +25,8 @@ internal sealed class Database : IDatabase
     {
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var query = $"SELECT * FROM [{tableName}]";
-
-        if (top != null && skip == null)
-        {
-            query = $"SELECT TOP {top} * FROM [{tableName}]";
-        }
-
+        var query = $"SELECT * FROM \"{tableName}\"";
+                
         if (where != null)
         {
             var whereClause = SqlExpressionConverter.ToSqlWhere(where);
@@ -41,20 +36,21 @@ internal sealed class Database : IDatabase
         if (orderBy != null)
         {
             var columnName = SqlHelper.GetColumnName(orderBy);
-            query += $" ORDER BY [{columnName}] {(ascending ? "ASC" : "DESC")}";
+            query += $" ORDER BY \"{columnName}\" {(ascending ? "ASC" : "DESC")}";
+        }
+
+        if (top != null)
+        {
+            query += $" LIMIT {top}";
         }
 
         if (skip != null)
         {
-            if (orderBy == null)
-                query += " ORDER BY 1";
-
-            query += $" OFFSET {skip} ROWS";
-            query += $" FETCH NEXT {(top ?? int.MaxValue)} ROWS ONLY";
+            query += $" OFFSET {skip}";
         }
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(query, conn))
         {
             await conn.OpenAsync();
 
@@ -74,6 +70,12 @@ internal sealed class Database : IDatabase
                         if (value == DBNull.Value)
                             continue;
 
+                        if (prop.PropertyType == typeof(DateTimeOffset) || prop.PropertyType == typeof(DateTimeOffset?))
+                        {
+                            // Read as DateTimeOffset using GetFieldValue
+                            value = reader.GetFieldValue<DateTimeOffset>(reader.GetOrdinal(prop.Name));
+                        }
+
                         prop.SetValue(item, SqlHelper.ConvertToPropertyType(value, prop.PropertyType));
                     }
 
@@ -89,7 +91,7 @@ internal sealed class Database : IDatabase
     {
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var query = $"SELECT TOP 1 * FROM [{tableName}]";
+        var query = $"SELECT * FROM \"{tableName}\"";
 
         if (where != null)
         {
@@ -97,8 +99,10 @@ internal sealed class Database : IDatabase
             query += $" WHERE {whereClause}";
         }
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        query += " LIMIT 1";
+
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(query, conn))
         {
             await conn.OpenAsync();
 
@@ -119,6 +123,12 @@ internal sealed class Database : IDatabase
                     if (value == DBNull.Value)
                         continue;
 
+                    if (prop.PropertyType == typeof(DateTimeOffset) || prop.PropertyType == typeof(DateTimeOffset?))
+                    {
+                        // Read as DateTimeOffset using GetFieldValue
+                        value = reader.GetFieldValue<DateTimeOffset>(reader.GetOrdinal(prop.Name));
+                    }
+
                     prop.SetValue(item, SqlHelper.ConvertToPropertyType(value, prop.PropertyType));
                 }
 
@@ -131,7 +141,7 @@ internal sealed class Database : IDatabase
     {
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var query = $"DELETE FROM [{tableName}]";
+        var query = $"DELETE FROM \"{tableName}\"";
 
         if (where != null)
         {
@@ -139,8 +149,8 @@ internal sealed class Database : IDatabase
             query += $" WHERE {whereClause}";
         }
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(query, conn))
         {
             await conn.OpenAsync();
 
@@ -160,10 +170,10 @@ internal sealed class Database : IDatabase
             .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToArray();
 
-        var columnNames = string.Join(", ", props.Select(p => $"[{p.Name}]"));
+        var columnNames = string.Join(", ", props.Select(p => $"\"{p.Name}\""));
 
         var sb = new StringBuilder();
-        sb.Append($"INSERT INTO [{tableName}] ({columnNames}) VALUES ");
+        sb.Append($"INSERT INTO \"{tableName}\" ({columnNames}) VALUES ");
 
         var rowList = new List<string>();
 
@@ -186,8 +196,8 @@ internal sealed class Database : IDatabase
 
         var finalQuery = sb.ToString();
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(finalQuery, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(finalQuery, conn))
         {
             await conn.OpenAsync();
             await cmd.ExecuteNonQueryAsync();
@@ -204,13 +214,17 @@ internal sealed class Database : IDatabase
                              .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
                              .ToArray();
 
-        var columnNames = string.Join(", ", props.Select(p => $"[{p.Name}]"));
+        var columnNames = string.Join(", ", props.Select(p => $"\"{p.Name}\""));
         var paramNames = string.Join(", ", props.Select(p => $"@{p.Name}"));
 
-        var query = $"INSERT INTO [{tableName}] ({columnNames}) VALUES ({paramNames}); SELECT SCOPE_IDENTITY();";
+        var aiProp = typeof(T).GetProperties()
+                               .FirstOrDefault(p => Attribute.IsDefined(p, typeof(AutoIncrement)));
+        var returningClause = aiProp != null ? $"RETURNING \"{aiProp.Name}\"" : "";
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        var query = $"INSERT INTO \"{tableName}\" ({columnNames}) VALUES ({paramNames}) {returningClause};";
+        
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(query, conn))
         {
             foreach (var prop in props)
             {
@@ -257,20 +271,20 @@ internal sealed class Database : IDatabase
         {
             var setters = props
                 .Where(p => !pkProps.Contains(p))
-                .Select(p => $"{p.Name} = {SqlHelper.ToSqlValue(p.GetValue(item))}")
+                .Select(p => $"\"{p.Name}\" = {SqlHelper.ToSqlValue(p.GetValue(item))}")
                 .ToList();
 
             var filters = pkProps
-                .Select(p => $"{p.Name} = {SqlHelper.ToSqlValue(p.GetValue(item))}")
+                .Select(p => $"\"{p.Name}\" = {SqlHelper.ToSqlValue(p.GetValue(item))}")
                 .ToList();
 
-            sb.AppendLine($"UPDATE {tableName} SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};");
+            sb.AppendLine($"UPDATE \"{tableName}\" SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};");
         }
 
         var sql = sb.ToString();
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(sql, conn))
         {
             await conn.OpenAsync();
             await cmd.ExecuteNonQueryAsync();
@@ -298,17 +312,17 @@ internal sealed class Database : IDatabase
 
         var setters = props
             .Where(p => !pkProps.Contains(p))
-            .Select(p => $"{p.Name} = @{p.Name}")
+            .Select(p => $"\"{p.Name}\" = @{p.Name}")
             .ToList();
 
         var filters = pkProps
-            .Select(p => $"{p.Name} = @PK_{p.Name}")
+            .Select(p => $"\"{p.Name}\" = @PK_{p.Name}")
             .ToList();
 
-        var sql = $"UPDATE {tableName} SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};";
+        var sql = $"UPDATE \"{tableName}\" SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};";
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(sql, conn))
         {
             foreach (var prop in props.Where(p => !pkProps.Contains(p)))
             {
@@ -333,7 +347,7 @@ internal sealed class Database : IDatabase
         var columnName = SqlHelper.GetColumnName(column);
 
         var sb = new StringBuilder();
-        sb.Append($"UPDATE [{tableName}] SET [{columnName}] = @Value");
+        sb.Append($"UPDATE \"{tableName}\" SET \"{columnName}\" = @Value");
 
         if (where != null)
         {
@@ -343,8 +357,8 @@ internal sealed class Database : IDatabase
 
         var query = sb.ToString();
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(query, conn))
         {
             cmd.Parameters.AddWithValue("@Value", value ?? DBNull.Value);
 
@@ -357,8 +371,8 @@ internal sealed class Database : IDatabase
 
     public async Task<int> ExecuteRawCommandAsync(string sql)
     {
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(sql, conn))
         {
             await conn.OpenAsync();
             var rows = await cmd.ExecuteNonQueryAsync();
@@ -369,8 +383,8 @@ internal sealed class Database : IDatabase
 
     public async Task<List<T>> ExecuteRawQueryAsync<T>(string sql) where T : new()
     {
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(sql, conn))
         {
             await conn.OpenAsync();
 
@@ -405,8 +419,8 @@ internal sealed class Database : IDatabase
     {
         var results = new List<T>();
 
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var conn = new NpgsqlConnection(_conString))
+        using (var cmd = new NpgsqlCommand(sql, conn))
         {
             await conn.OpenAsync();
 
@@ -438,40 +452,41 @@ internal sealed class Database : IDatabase
             .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToArray();
 
-        var table = new DataTable();
-
-        foreach (var p in props)
+        using (var conn = new NpgsqlConnection(_conString))
         {
-            var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-            table.Columns.Add(p.Name, type);
-        }
-
-        foreach (var item in items)
-        {
-            var row = table.NewRow();
-
-            foreach (var p in props)
-                row[p.Name] = p.GetValue(item) ?? DBNull.Value;
-
-            table.Rows.Add(row);
-        }
-
-        using (var conn = new SqlConnection(_conString))
-        using (var bulk = new SqlBulkCopy(conn))
-        {
-            bulk.DestinationTableName = tableName;
-
-            bulk.BatchSize = 10000;
-            bulk.BulkCopyTimeout = 0;
-
-            foreach (DataColumn col in table.Columns)
-            {
-                bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
-            }
-
             await conn.OpenAsync();
-            await bulk.WriteToServerAsync(table);
-        }
+
+            var columnList = string.Join(", ", props.Select(p => $"\"{p.Name}\""));
+
+            var copySql = $"COPY \"{tableName}\" ({columnList}) FROM STDIN (FORMAT BINARY)";
+
+            using (var writer = conn.BeginBinaryImport(copySql))
+            {
+                foreach (var item in items)
+                {
+                    writer.StartRow();
+
+                    foreach (var prop in props)
+                    {
+                        var value = prop.GetValue(item);
+
+                        if (value == null)
+                        {
+                            writer.WriteNull();
+                        }
+                        else
+                        {
+                            var type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+                            var sqlType = SqlHelper.ToSqlType(type);
+
+                            writer.Write(value, sqlType);
+                        }
+                    }
+                }
+
+                await writer.CompleteAsync();
+            }                
+        }        
     }
 
     public async Task BulkUpdateAsync<T>(List<T> items)
@@ -482,77 +497,65 @@ internal sealed class Database : IDatabase
         var type = typeof(T);
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var allProps = type.GetProperties()
-            .Where(p => p.CanRead)
-            .ToList();
-
-        var props = allProps
-            .Where(p => !Attribute.IsDefined(p, typeof(AutoIncrement)))
-            .ToList();
-
-        var pkProps = allProps
-            .Where(p => Attribute.IsDefined(p, typeof(PrimaryKey)))
-            .ToList();
+        var allProps = type.GetProperties().Where(p => p.CanRead).ToList();
+        var props = allProps.Where(p => !Attribute.IsDefined(p, typeof(AutoIncrement))).ToList();
+        var pkProps = allProps.Where(p => Attribute.IsDefined(p, typeof(PrimaryKey))).ToList();
 
         if (pkProps.Count == 0)
             throw new InvalidOperationException($"Type {typeof(T).Name} has no [PrimaryKey] properties.");
 
-        var dt = new DataTable();
-
-        foreach (var p in allProps)
-        {
-            var colType = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-            dt.Columns.Add(p.Name, colType);
-        }
-
-        foreach (var item in items)
-        {
-            var row = dt.NewRow();
-            foreach (var p in allProps)
-                row[p.Name] = p.GetValue(item) ?? DBNull.Value;
-            dt.Rows.Add(row);
-        }
-
-        using (var conn = new SqlConnection(_conString))
+        using (var conn = new NpgsqlConnection(_conString))
         {
             await conn.OpenAsync();
 
-            var tempTableName = "#TmpUpdate";
+            var tempTableName = "tmp_update";
 
-            var columns = allProps.Select(p =>
+            var columnsSql = allProps.Select(p =>
             {
-                var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-                var sqlType = SqlHelper.ToSqlType(type);
-                return $"[{p.Name}] {sqlType} NULL";
+                var typeClr = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+                var sqlType = SqlHelper.ToSqlType(typeClr);
+                return $"\"{p.Name}\" {sqlType}";
             });
 
-            var sqlCreate = $"CREATE TABLE {tempTableName} ({string.Join(",", columns)});";
+            var createTempSql = $"CREATE TEMP TABLE \"{tempTableName}\" ({string.Join(", ", columnsSql)});";
 
-            using (var cmd = new SqlCommand(sqlCreate, conn))
-                await cmd.ExecuteNonQueryAsync();
-
-            using (var bulk = new SqlBulkCopy(conn))
+            using (var cmd = new NpgsqlCommand(createTempSql, conn))
             {
-                bulk.DestinationTableName = tempTableName;
-                bulk.BatchSize = 10000;
-                bulk.BulkCopyTimeout = 0;
-
-                foreach (DataColumn col in dt.Columns)
-                    bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
-
-                await bulk.WriteToServerAsync(dt);
+                await cmd.ExecuteNonQueryAsync();
             }
 
-            var setters = props.Where(p => !pkProps.Contains(p))
-                .Select(p => $"t.[{p.Name}] = s.[{p.Name}]");
+            var columnList = string.Join(", ", allProps.Select(p => $"\"{p.Name}\""));
+            var copySql = $"COPY \"{tempTableName}\" ({columnList}) FROM STDIN (FORMAT BINARY)";
 
-            var joins = pkProps
-                .Select(p => $"t.[{p.Name}] = s.[{p.Name}]");
+            using (var writer = conn.BeginBinaryImport(copySql))
+            {
+                foreach (var item in items)
+                {
+                    writer.StartRow();
+                    foreach (var p in allProps)
+                    {
+                        var value = p.GetValue(item);
+                        if (value == null)
+                            writer.WriteNull();
+                        else                        
+                            writer.Write(value);                        
+                    }
+                }
 
-            var updateSql = $"UPDATE t SET {string.Join(", ", setters)} FROM [{tableName}] t " +
-                $"JOIN {tempTableName} s ON {string.Join(" AND ", joins)};";
+                await writer.CompleteAsync();
+            }
 
-            using (var cmd = new SqlCommand(updateSql, conn))
+            var setClauses = props.Where(p => !pkProps.Contains(p))
+                .Select(p => $"\"{p.Name}\" = s.\"{p.Name}\"");
+
+            var joinClauses = pkProps.Select(p => $"t.\"{p.Name}\" = s.\"{p.Name}\"");
+
+            var updateSql = $"UPDATE \"{tableName}\" AS t " +
+                            $"SET {string.Join(", ", setClauses)} " +
+                            $"FROM \"{tempTableName}\" AS s " +
+                            $"WHERE {string.Join(" AND ", joinClauses)};";
+
+            using (var cmd = new NpgsqlCommand(updateSql, conn))
             {
                 cmd.CommandTimeout = 0;
                 await cmd.ExecuteNonQueryAsync();

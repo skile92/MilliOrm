@@ -37,7 +37,12 @@ internal static class SqlHelper
 
         if (value is bool b)
         {
-            return b ? "1" : "0";
+            return b ? "TRUE" : "FALSE";
+        }
+
+        if (value is Guid g)
+        {
+            return $"'{g}'";
         }
 
         if (value is Enum e)
@@ -55,22 +60,23 @@ internal static class SqlHelper
 
     public static string ToSqlType(Type type)
     {
-        if (type == typeof(int)) return "INT";
-        if (type == typeof(long)) return "BIGINT";
-        if (type == typeof(short)) return "SMALLINT";
-        if (type == typeof(byte)) return "TINYINT";
-        if (type == typeof(bool)) return "BIT";
+        if (type == typeof(int)) return "integer";
+        if (type == typeof(long)) return "bigint";
+        if (type == typeof(short)) return "smallint";
+        if (type == typeof(byte)) return "smallint";
+        if (type == typeof(bool)) return "boolean";
 
-        if (type == typeof(decimal)) return "DECIMAL(18, 4)";
-        if (type == typeof(float)) return "REAL";
-        if (type == typeof(double)) return "FLOAT";
+        if (type == typeof(decimal)) return "decimal(18, 4)";
+        if (type == typeof(float)) return "real";
+        if (type == typeof(double)) return "double precision";
 
-        if (type == typeof(DateTime)) return "DATETIME2";
-        if (type == typeof(Guid)) return "UNIQUEIDENTIFIER";
+        if (type == typeof(DateTime)) return "timestamp";
+        if (type == typeof(DateOnly)) return "date";
+        if (type == typeof(Guid)) return "uuid";
 
-        if (type == typeof(string)) return "NVARCHAR(MAX)";
+        if (type == typeof(string)) return "text";
 
-        return "NVARCHAR(MAX)";
+        return "text";
     }
 
     public static string GetColumnName<T>(Expression<Func<T, object>> expr)
