@@ -24,6 +24,17 @@ public sealed class PrimaryKey : Attribute
 }
 
 /// <summary>
+/// Excludes a property from mapping. It is never read from or written to the database.
+/// </summary>
+/// <remarks>
+/// Use it for properties that have no column, such as computed values.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class Ignore : Attribute
+{
+}
+
+/// <summary>
 /// Specifies the database table name associated with a mapped class.
 /// </summary>
 /// <remarks>

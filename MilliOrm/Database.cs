@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Text;
+using System.Reflection;
 using System.Threading.Tasks;
 
 namespace MilliOrm;
@@ -32,99 +32,48 @@ internal sealed class Database : IDatabase
             query = $"SELECT TOP {top} * FROM [{tableName}]";
         }
 
-        if (where != null)
-        {
-            var whereClause = SqlExpressionConverter.ToSqlWhere(where);
-            query += $" WHERE {whereClause}";
-        }
-
-        if (orderBy != null)
-        {
-            var columnName = SqlHelper.GetColumnName(orderBy);
-            query += $" ORDER BY [{columnName}] {(ascending ? "ASC" : "DESC")}";
-        }
-
-        if (skip != null)
-        {
-            if (orderBy == null)
-                query += " ORDER BY 1";
-
-            query += $" OFFSET {skip} ROWS";
-            query += $" FETCH NEXT {(top ?? int.MaxValue)} ROWS ONLY";
-        }
-
         using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var cmd = new SqlCommand())
         {
+            cmd.Connection = conn;
+
+            if (where != null)
+            {
+                var whereClause = SqlExpressionConverter.ToSqlWhere(where, cmd.Parameters);
+                query += $" WHERE {whereClause}";
+            }
+
+            if (orderBy != null)
+            {
+                var columnName = SqlHelper.GetColumnName(orderBy);
+                query += $" ORDER BY [{columnName}] {(ascending ? "ASC" : "DESC")}";
+            }
+
+            if (skip != null)
+            {
+                if (orderBy == null)
+                    query += " ORDER BY 1";
+
+                query += $" OFFSET {skip} ROWS";
+                query += $" FETCH NEXT {(top ?? int.MaxValue)} ROWS ONLY";
+            }
+
+            cmd.CommandText = query;
+
             await conn.OpenAsync();
 
             using (var reader = await cmd.ExecuteReaderAsync())
             {
-                var props = typeof(T).GetProperties();
-                var items = new List<T>();
-
-                while (await reader.ReadAsync())
-                {
-                    var item = new T();
-
-                    foreach (var prop in props)
-                    {
-                        object value = reader[prop.Name];
-
-                        if (value == DBNull.Value)
-                            continue;
-
-                        prop.SetValue(item, SqlHelper.ConvertToPropertyType(value, prop.PropertyType));
-                    }
-
-                    items.Add(item);
-                }
-
-                return items;
+                return await RowMapper.ReadAllAsync<T>(reader);
             }
         }
     }
 
     public async Task<T> GetFirstAsync<T>(Expression<Func<T, bool>> where = null) where T : new()
     {
-        var tableName = SqlHelper.GetTableName<T>(_pluralize);
+        var items = await GetAsync(where, top: 1);
 
-        var query = $"SELECT TOP 1 * FROM [{tableName}]";
-
-        if (where != null)
-        {
-            var whereClause = SqlExpressionConverter.ToSqlWhere(where);
-            query += $" WHERE {whereClause}";
-        }
-
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
-        {
-            await conn.OpenAsync();
-
-            using (var reader = await cmd.ExecuteReaderAsync())
-            {
-                var read = await reader.ReadAsync();
-
-                if (!read)
-                    return default;
-
-                var props = typeof(T).GetProperties();
-                var item = new T();
-
-                foreach (var prop in props)
-                {
-                    object value = reader[prop.Name];
-
-                    if (value == DBNull.Value)
-                        continue;
-
-                    prop.SetValue(item, SqlHelper.ConvertToPropertyType(value, prop.PropertyType));
-                }
-
-                return item;
-            }
-        }
+        return items.FirstOrDefault();
     }
 
     public async Task<int> DeleteAsync<T>(Expression<Func<T, bool>> where = null)
@@ -133,15 +82,19 @@ internal sealed class Database : IDatabase
 
         var query = $"DELETE FROM [{tableName}]";
 
-        if (where != null)
-        {
-            var whereClause = SqlExpressionConverter.ToSqlWhere(where);
-            query += $" WHERE {whereClause}";
-        }
-
         using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var cmd = new SqlCommand())
         {
+            cmd.Connection = conn;
+
+            if (where != null)
+            {
+                var whereClause = SqlExpressionConverter.ToSqlWhere(where, cmd.Parameters);
+                query += $" WHERE {whereClause}";
+            }
+
+            cmd.CommandText = query;
+
             await conn.OpenAsync();
 
             var rows = await cmd.ExecuteNonQueryAsync();
@@ -156,79 +109,45 @@ internal sealed class Database : IDatabase
             return;
 
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
-        var props = typeof(T).GetProperties()
+        var props = SqlHelper.GetProperties<T>()
             .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToArray();
 
         var columnNames = string.Join(", ", props.Select(p => $"[{p.Name}]"));
 
-        var sb = new StringBuilder();
-        sb.Append($"INSERT INTO [{tableName}] ({columnNames}) VALUES ");
-
-        var rowList = new List<string>();
-
-        foreach (var item in items)
+        await ExecuteForEachAsync(items, (item, parameters) =>
         {
-            var valueList = new List<string>();
+            var values = string.Join(", ", props.Select(p => SqlHelper.AddParameter(parameters, p.GetValue(item))));
 
-            foreach (var prop in props)
-            {
-                var raw = prop.GetValue(item);
-
-                valueList.Add(SqlHelper.ToSqlValue(raw));
-            }
-
-            rowList.Add("(" + string.Join(", ", valueList) + ")");
-        }
-
-        sb.Append(string.Join(", ", rowList));
-        sb.Append(";");
-
-        var finalQuery = sb.ToString();
-
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(finalQuery, conn))
-        {
-            await conn.OpenAsync();
-            await cmd.ExecuteNonQueryAsync();
-        }
+            return $"INSERT INTO [{tableName}] ({columnNames}) VALUES ({values})";
+        });
     }
 
-    public async Task<int?> AddAsync<T>(T item)
+    public async Task<long?> AddAsync<T>(T item)
     {
         if (item == null)
             return null;
 
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
-        var props = typeof(T).GetProperties()
+        var props = SqlHelper.GetProperties<T>()
                              .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
                              .ToArray();
 
         var columnNames = string.Join(", ", props.Select(p => $"[{p.Name}]"));
-        var paramNames = string.Join(", ", props.Select(p => $"@{p.Name}"));
-
-        var query = $"INSERT INTO [{tableName}] ({columnNames}) VALUES ({paramNames}); SELECT SCOPE_IDENTITY();";
 
         using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var cmd = new SqlCommand())
         {
-            foreach (var prop in props)
-            {
-                var value = prop.GetValue(item) ?? DBNull.Value;
-                cmd.Parameters.AddWithValue($"@{prop.Name}", value);
-            }
+            var values = string.Join(", ", props.Select(p => SqlHelper.AddParameter(cmd.Parameters, p.GetValue(item))));
+
+            cmd.Connection = conn;
+            cmd.CommandText = $"INSERT INTO [{tableName}] ({columnNames}) VALUES ({values}); SELECT SCOPE_IDENTITY();";
 
             await conn.OpenAsync();
             var id = await cmd.ExecuteScalarAsync();
 
-            try
-            {
-                return id == DBNull.Value ? null : Convert.ToInt32(id);
-            }
-            catch
-            {
-                return null;
-            }
+            // SCOPE_IDENTITY is a decimal, or null when the table has no identity column.
+            return id is decimal number ? (long)number : null;
         }
     }
 
@@ -237,44 +156,20 @@ internal sealed class Database : IDatabase
         if (items == null || items.Count == 0)
             return;
 
-        var type = typeof(T);
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var props = type.GetProperties()
+        var props = SqlHelper.GetProperties<T>()
             .Where(p => p.CanRead && p.CanWrite && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToList();
 
-        var pkProps = type.GetProperties()
+        var pkProps = SqlHelper.GetProperties<T>()
             .Where(p => Attribute.IsDefined(p, typeof(PrimaryKey)))
             .ToList();
 
         if (pkProps.Count == 0)
             throw new InvalidOperationException($"Type {typeof(T).Name} has no [DatabasePrimaryKey] properties.");
 
-        var sb = new StringBuilder();
-
-        foreach (var item in items)
-        {
-            var setters = props
-                .Where(p => !pkProps.Contains(p))
-                .Select(p => $"{p.Name} = {SqlHelper.ToSqlValue(p.GetValue(item))}")
-                .ToList();
-
-            var filters = pkProps
-                .Select(p => $"{p.Name} = {SqlHelper.ToSqlValue(p.GetValue(item))}")
-                .ToList();
-
-            sb.AppendLine($"UPDATE {tableName} SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};");
-        }
-
-        var sql = sb.ToString();
-
-        using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
-        {
-            await conn.OpenAsync();
-            await cmd.ExecuteNonQueryAsync();
-        }
+        await ExecuteForEachAsync(items, (item, parameters) => BuildUpdate(tableName, item, props, pkProps, parameters));
     }
 
     public async Task UpdateAsync<T>(T item)
@@ -282,45 +177,24 @@ internal sealed class Database : IDatabase
         if (item == null)
             return;
 
-        var type = typeof(T);
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var props = type.GetProperties()
+        var props = SqlHelper.GetProperties<T>()
             .Where(p => p.CanRead && p.CanWrite && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToList();
 
-        var pkProps = type.GetProperties()
+        var pkProps = SqlHelper.GetProperties<T>()
             .Where(p => Attribute.IsDefined(p, typeof(PrimaryKey)))
             .ToList();
 
         if (pkProps.Count == 0)
             throw new InvalidOperationException($"Type {typeof(T).Name} has no [DatabasePrimaryKey] properties.");
 
-        var setters = props
-            .Where(p => !pkProps.Contains(p))
-            .Select(p => $"{p.Name} = @{p.Name}")
-            .ToList();
-
-        var filters = pkProps
-            .Select(p => $"{p.Name} = @PK_{p.Name}")
-            .ToList();
-
-        var sql = $"UPDATE {tableName} SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)};";
-
         using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(sql, conn))
+        using (var cmd = new SqlCommand())
         {
-            foreach (var prop in props.Where(p => !pkProps.Contains(p)))
-            {
-                var value = prop.GetValue(item) ?? DBNull.Value;
-                cmd.Parameters.AddWithValue("@" + prop.Name, value);
-            }
-
-            foreach (var pk in pkProps)
-            {
-                var value = pk.GetValue(item) ?? DBNull.Value;
-                cmd.Parameters.AddWithValue("@PK_" + pk.Name, value);
-            }
+            cmd.Connection = conn;
+            cmd.CommandText = BuildUpdate(tableName, item, props, pkProps, cmd.Parameters);
 
             await conn.OpenAsync();
             await cmd.ExecuteNonQueryAsync();
@@ -332,21 +206,19 @@ internal sealed class Database : IDatabase
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
         var columnName = SqlHelper.GetColumnName(column);
 
-        var sb = new StringBuilder();
-        sb.Append($"UPDATE [{tableName}] SET [{columnName}] = @Value");
-
-        if (where != null)
-        {
-            var whereClause = SqlExpressionConverter.ToSqlWhere(where);
-            sb.Append($" WHERE {whereClause}");
-        }
-
-        var query = sb.ToString();
-
         using (var conn = new SqlConnection(_conString))
-        using (var cmd = new SqlCommand(query, conn))
+        using (var cmd = new SqlCommand())
         {
-            cmd.Parameters.AddWithValue("@Value", value ?? DBNull.Value);
+            var query = $"UPDATE [{tableName}] SET [{columnName}] = {SqlHelper.AddParameter(cmd.Parameters, value)}";
+
+            if (where != null)
+            {
+                var whereClause = SqlExpressionConverter.ToSqlWhere(where, cmd.Parameters);
+                query += $" WHERE {whereClause}";
+            }
+
+            cmd.Connection = conn;
+            cmd.CommandText = query;
 
             await conn.OpenAsync();
             var rows = await cmd.ExecuteNonQueryAsync();
@@ -355,11 +227,13 @@ internal sealed class Database : IDatabase
         }
     }
 
-    public async Task<int> ExecuteRawCommandAsync(string sql)
+    public async Task<int> ExecuteRawCommandAsync(string sql, object parameters = null)
     {
         using (var conn = new SqlConnection(_conString))
         using (var cmd = new SqlCommand(sql, conn))
         {
+            SqlHelper.AddNamedParameters(cmd, parameters);
+
             await conn.OpenAsync();
             var rows = await cmd.ExecuteNonQueryAsync();
 
@@ -367,47 +241,31 @@ internal sealed class Database : IDatabase
         }
     }
 
-    public async Task<List<T>> ExecuteRawQueryAsync<T>(string sql) where T : new()
+    public async Task<List<T>> ExecuteRawQueryAsync<T>(string sql, object parameters = null) where T : new()
     {
         using (var conn = new SqlConnection(_conString))
         using (var cmd = new SqlCommand(sql, conn))
         {
+            SqlHelper.AddNamedParameters(cmd, parameters);
+
             await conn.OpenAsync();
 
             using (var reader = await cmd.ExecuteReaderAsync())
             {
-                var props = typeof(T).GetProperties();
-                var items = new List<T>();
-
-                while (await reader.ReadAsync())
-                {
-                    var item = new T();
-
-                    foreach (var prop in props)
-                    {
-                        object value = reader[prop.Name];
-
-                        if (value == DBNull.Value)
-                            continue;
-
-                        prop.SetValue(item, SqlHelper.ConvertToPropertyType(value, prop.PropertyType));
-                    }
-
-                    items.Add(item);
-                }
-
-                return items;
+                return await RowMapper.ReadAllAsync<T>(reader);
             }
         }
     }
 
-    public async Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql)
+    public async Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql, object parameters = null)
     {
         var results = new List<T>();
 
         using (var conn = new SqlConnection(_conString))
         using (var cmd = new SqlCommand(sql, conn))
         {
+            SqlHelper.AddNamedParameters(cmd, parameters);
+
             await conn.OpenAsync();
 
             using (var reader = await cmd.ExecuteReaderAsync())
@@ -419,7 +277,7 @@ internal sealed class Database : IDatabase
                     if (value == DBNull.Value)
                         results.Add(default!);
                     else
-                        results.Add((T)Convert.ChangeType(value, typeof(T)));
+                        results.Add((T)SqlHelper.ConvertToPropertyType(value, typeof(T)));
                 }
             }
         }
@@ -434,43 +292,15 @@ internal sealed class Database : IDatabase
 
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var props = typeof(T).GetProperties()
+        var props = SqlHelper.GetProperties<T>()
             .Where(p => p.CanRead && !Attribute.IsDefined(p, typeof(AutoIncrement)))
             .ToArray();
 
-        var table = new DataTable();
-
-        foreach (var p in props)
-        {
-            var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-            table.Columns.Add(p.Name, type);
-        }
-
-        foreach (var item in items)
-        {
-            var row = table.NewRow();
-
-            foreach (var p in props)
-                row[p.Name] = p.GetValue(item) ?? DBNull.Value;
-
-            table.Rows.Add(row);
-        }
-
         using (var conn = new SqlConnection(_conString))
-        using (var bulk = new SqlBulkCopy(conn))
         {
-            bulk.DestinationTableName = tableName;
-
-            bulk.BatchSize = 10000;
-            bulk.BulkCopyTimeout = 0;
-
-            foreach (DataColumn col in table.Columns)
-            {
-                bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
-            }
-
             await conn.OpenAsync();
-            await bulk.WriteToServerAsync(table);
+
+            await BulkCopyAsync(conn, $"[{tableName}]", props, items, SqlBulkCopyOptions.Default);
         }
     }
 
@@ -479,10 +309,9 @@ internal sealed class Database : IDatabase
         if (items == null || items.Count == 0)
             return;
 
-        var type = typeof(T);
         var tableName = SqlHelper.GetTableName<T>(_pluralize);
 
-        var allProps = type.GetProperties()
+        var allProps = SqlHelper.GetProperties<T>()
             .Where(p => p.CanRead)
             .ToList();
 
@@ -497,51 +326,21 @@ internal sealed class Database : IDatabase
         if (pkProps.Count == 0)
             throw new InvalidOperationException($"Type {typeof(T).Name} has no [PrimaryKey] properties.");
 
-        var dt = new DataTable();
-
-        foreach (var p in allProps)
-        {
-            var colType = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-            dt.Columns.Add(p.Name, colType);
-        }
-
-        foreach (var item in items)
-        {
-            var row = dt.NewRow();
-            foreach (var p in allProps)
-                row[p.Name] = p.GetValue(item) ?? DBNull.Value;
-            dt.Rows.Add(row);
-        }
-
         using (var conn = new SqlConnection(_conString))
         {
             await conn.OpenAsync();
 
             var tempTableName = "#TmpUpdate";
 
-            var columns = allProps.Select(p =>
-            {
-                var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
-                var sqlType = SqlHelper.ToSqlType(type);
-                return $"[{p.Name}] {sqlType} NULL";
-            });
-
-            var sqlCreate = $"CREATE TABLE {tempTableName} ({string.Join(",", columns)});";
+            // Copying the column types from the target table keeps values exact, e.g. the scale of decimals.
+            var columnList = string.Join(", ", allProps.Select(p => $"[{p.Name}]"));
+            var sqlCreate = $"SELECT TOP 0 {columnList} INTO {tempTableName} FROM [{tableName}];";
 
             using (var cmd = new SqlCommand(sqlCreate, conn))
                 await cmd.ExecuteNonQueryAsync();
 
-            using (var bulk = new SqlBulkCopy(conn))
-            {
-                bulk.DestinationTableName = tempTableName;
-                bulk.BatchSize = 10000;
-                bulk.BulkCopyTimeout = 0;
-
-                foreach (DataColumn col in dt.Columns)
-                    bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
-
-                await bulk.WriteToServerAsync(dt);
-            }
+            // An identity column is copied as well. KeepIdentity stops it from replacing the IDs of the items with new ones.
+            await BulkCopyAsync(conn, tempTableName, allProps, items, SqlBulkCopyOptions.KeepIdentity);
 
             var setters = props.Where(p => !pkProps.Contains(p))
                 .Select(p => $"t.[{p.Name}] = s.[{p.Name}]");
@@ -557,6 +356,77 @@ internal sealed class Database : IDatabase
                 cmd.CommandTimeout = 0;
                 await cmd.ExecuteNonQueryAsync();
             }
+        }
+    }
+
+    private static string BuildUpdate<T>(string tableName, T item, List<PropertyInfo> props, List<PropertyInfo> pkProps,
+        SqlParameterCollection parameters)
+    {
+        var setters = props
+            .Where(p => !pkProps.Contains(p))
+            .Select(p => $"[{p.Name}] = {SqlHelper.AddParameter(parameters, p.GetValue(item))}")
+            .ToList();
+
+        var filters = pkProps
+            .Select(p => $"[{p.Name}] = {SqlHelper.AddParameter(parameters, p.GetValue(item))}")
+            .ToList();
+
+        return $"UPDATE [{tableName}] SET {string.Join(", ", setters)} WHERE {string.Join(" AND ", filters)}";
+    }
+
+    // Runs one command per item in a single transaction, so either all items are saved or none.
+    private async Task ExecuteForEachAsync<T>(List<T> items, Func<T, SqlParameterCollection, string> buildSql)
+    {
+        using (var conn = new SqlConnection(_conString))
+        {
+            await conn.OpenAsync();
+
+            // Within a TransactionScope the connection already takes part in that transaction.
+            using (var transaction = System.Transactions.Transaction.Current == null ? conn.BeginTransaction() : null)
+            {
+                // A batch sends many commands at once. As the commands are small and alike, SQL Server can reuse
+                // their execution plans, which is much faster than one large command with a new text every time.
+                foreach (var group in items.Chunk(1000))
+                {
+                    using (var batch = new SqlBatch(conn, transaction))
+                    {
+                        foreach (var item in group)
+                        {
+                            var cmd = new SqlBatchCommand();
+                            cmd.CommandText = buildSql(item, cmd.Parameters);
+                            batch.BatchCommands.Add(cmd);
+                        }
+
+                        await batch.ExecuteNonQueryAsync();
+                    }
+                }
+
+                transaction?.Commit();
+            }
+        }
+    }
+
+    private static async Task BulkCopyAsync<T>(SqlConnection conn, string destination, IReadOnlyList<PropertyInfo> props,
+        List<T> items, SqlBulkCopyOptions options)
+    {
+        var table = new DataTable();
+
+        foreach (var prop in props)
+            table.Columns.Add(prop.Name, typeof(object));
+
+        foreach (var item in items)
+            table.Rows.Add(props.Select(p => SqlHelper.ToBulkValue(p.GetValue(item))).ToArray());
+
+        using (var bulk = new SqlBulkCopy(conn, options, null))
+        {
+            bulk.DestinationTableName = destination;
+            bulk.BatchSize = 10000;
+            bulk.BulkCopyTimeout = 0;
+
+            foreach (var prop in props)
+                bulk.ColumnMappings.Add(prop.Name, prop.Name);
+
+            await bulk.WriteToServerAsync(table);
         }
     }
 }
