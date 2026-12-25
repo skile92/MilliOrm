@@ -55,10 +55,10 @@ public interface IDatabase
     /// <typeparam name="T">The entity type.</typeparam>
     /// <param name="item">The entity to insert.</param>
     /// <returns>
-    /// The generated primary key value as <see cref="int"/> if the table uses identity keys;
+    /// The generated primary key value as <see cref="long"/> if the table uses identity keys;
     /// otherwise <c>null</c>.
     /// </returns>
-    public Task<int?> AddAsync<T>(T item);
+    public Task<long?> AddAsync<T>(T item);
 
     /// <summary>
     /// Deletes records of type <typeparamref name="T"/> that match the optional filter.
@@ -117,22 +117,34 @@ public interface IDatabase
     /// Executes a raw SQL command such as INSERT, UPDATE, or DELETE.
     /// </summary>
     /// <param name="sql">The raw SQL command to execute.</param>
+    /// <param name="parameters">
+    /// Optional values for the <c>@name</c> parameters in the SQL, as an object with matching properties,
+    /// e.g. <c>new { id = 5 }</c>, or as a dictionary of names and values.
+    /// </param>
     /// <returns>The number of affected rows.</returns>
-    public Task<int> ExecuteRawCommandAsync(string sql);
+    public Task<int> ExecuteRawCommandAsync(string sql, object parameters = null);
 
     /// <summary>
     /// Executes a raw SQL query and maps the result to a list of <typeparamref name="T"/>.
     /// </summary>
     /// <typeparam name="T">The target mapping type.</typeparam>
     /// <param name="sql">The raw SQL query to execute.</param>
+    /// <param name="parameters">
+    /// Optional values for the <c>@name</c> parameters in the SQL, as an object with matching properties,
+    /// e.g. <c>new { id = 5 }</c>, or as a dictionary of names and values.
+    /// </param>
     /// <returns>A list of mapped <typeparamref name="T"/> instances.</returns
-    public Task<List<T>> ExecuteRawQueryAsync<T>(string sql) where T : new();
+    public Task<List<T>> ExecuteRawQueryAsync<T>(string sql, object parameters = null) where T : new();
 
     /// <summary>
     /// Executes a raw SQL query and returns the result as a list of scalar values.
     /// </summary>
     /// <typeparam name="T">The scalar result type.</typeparam>
     /// <param name="sql">The raw SQL query to execute.</param>
+    /// <param name="parameters">
+    /// Optional values for the <c>@name</c> parameters in the SQL, as an object with matching properties,
+    /// e.g. <c>new { id = 5 }</c>, or as a dictionary of names and values.
+    /// </param>
     /// <returns>A list of scalar values of type <typeparamref name="T"/>.</returns>
-    public Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql);
+    public Task<List<T>> ExecuteRawQueryScalarAsync<T>(string sql, object parameters = null);
 }
