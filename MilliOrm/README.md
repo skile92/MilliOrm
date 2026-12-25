@@ -193,7 +193,7 @@ var id = await db.AddAsync(customer);
 
 The generated ID is returned as `long?`. It is `null` if the entity has no `AutoIncrement` property.
 
-Insert multiple (up to 1000 rows):
+Insert multiple. Either all rows are saved or none. For large lists, bulk insert is faster:
 ```csharp
 await db.AddAsync(customers);
 ```
@@ -212,7 +212,7 @@ await db.BulkAddAsync(customers);
 await db.UpdateAsync(customer);
 ```
 
-Update multiple (up to 1000 rows):
+Update multiple. Either all rows are saved or none. For large lists, bulk update is faster:
 ```csharp
 await db.UpdateAsync(customers);
 ```
@@ -220,7 +220,7 @@ await db.UpdateAsync(customers);
 Bulk update:
 
 ```csharp
-await db.BulkAddAsync(customers);
+await db.BulkUpdateAsync(customers);
 ```
 
 
@@ -294,7 +294,7 @@ catch(Exception e)
 
 ## List of all available methods
 
-```charp
+```csharp
 Task<List<T>> GetAsync<T>(Expression<Func<T, bool>> where = null, int? top = null, Expression<Func<T, object>> orderBy = null, bool ascending = true, int? skip = null) where T : new();
 Task<T> GetFirstAsync<T>(Expression<Func<T, bool>> where = null) where T : new();
 Task AddAsync<T>(List<T> items);

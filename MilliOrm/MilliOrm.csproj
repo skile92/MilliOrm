@@ -4,13 +4,13 @@
     <TargetFramework>net8.0</TargetFramework>
 	  
 	<PackageId>MilliOrm.PostgreSql</PackageId>
-	<Version>1.0.0</Version>
+	<Version>2.0.0</Version>
 	<Authors>Miljan Skipina</Authors>
-	<Description>A ligthweight ORM optimized for PostgreSql.</Description>
+	<Description>A lightweight ORM optimized for PostgreSql.</Description>
 	<Title>MilliOrm.PostgreSql</Title>
 	<PackageIcon>Logo.png</PackageIcon>
 	<PackageReadmeFile>README.md</PackageReadmeFile>
-	<PackageReleaseNotes>Added support for Skip</PackageReleaseNotes>
+	<PackageReleaseNotes>All values are now sent as parameters. Filters support inline calls, optional conditions, HasValue/Value, ToLower/ToUpper, StringComparison and char. Raw SQL methods accept parameters. Added the Ignore attribute. AddAsync returns bigint IDs. Bulk operations use the column types of the table. Fixed enums and culture-dependent numbers. Breaking changes: AddAsync returns long? instead of int?, the signatures of the raw SQL methods in IDatabase have changed, and DateTime values in timestamptz columns no longer depend on the time zone of the session (a DateTime without a Kind counts as UTC).</PackageReleaseNotes>
 	<PackageLicenseExpression>MIT</PackageLicenseExpression>
 	<PackageTags>MilliOrm;AspNet;NetCore;PostgreSql;Lightweight;Performance;ORM;O/RM;EntityFramework;EF;Database;Data;</PackageTags>
 	<PackageProjectUrl>https://github.com/skile92/MilliOrm</PackageProjectUrl>
